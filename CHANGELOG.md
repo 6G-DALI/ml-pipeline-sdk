@@ -14,6 +14,8 @@
   each entry), `reserved_params(has_dataset, resumable)`.
 - Examples: `random_forest.py` is resumable (`extra_trees`, `warm_start`), `epoch_mlp.py` is a torch network
   with a `state_dict` checkpoint.
+- `examples/resumable_rf.py`: the resumable random forest as a ready-to-upload pipeline named `resumable_rf`
+  (pins `6g-dali-mlops==0.3.0`).
 - Pipelines written for 0.2.0 are unchanged.
 
 ## 0.2.0
