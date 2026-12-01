@@ -16,6 +16,8 @@
   with a `state_dict` checkpoint.
 - `examples/resumable_rf.py`: the resumable random forest as a ready-to-upload pipeline named `resumable_rf`
   (pins `6g-dali-mlops==0.3.0`).
+- `examples/hpo_rf.py`: hyperparameter search of the same forest for the HPO platform (`hpo_sdk` decorators,
+  objective `val_mae` on a validation slice of the training window).
 - Pipelines written for 0.2.0 are unchanged.
 
 ## 0.2.0
