@@ -95,9 +95,14 @@ class Checkpoint:
 
 @dataclass(frozen=True)
 class TrainingOutput:
-    """What a pipeline body returns: the exported model, final metrics and optional per-epoch metrics."""
+    """What a pipeline body returns: the exported model, final metrics and optional per-epoch metrics.
+
+    ``stats`` (optional) is the training statistics dict of ``dali_mlops.stats.training_stats``, which the
+    platform stores to rank this version as a donor or target of cooperative transfer learning.
+    """
 
     model: Any
     metrics: Any
     metric_history: Any = None
     checkpoint: Any = None
+    stats: Any = None

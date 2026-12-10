@@ -14,6 +14,7 @@ _EXPORTS = {
     "save_model": "publication",
     "dump_joblib": "checkpoint", "load_joblib": "checkpoint", "dump_torch_state": "checkpoint",
     "load_torch_state": "checkpoint", "dali_pipeline": "pipeline",
+    "feature_schema_hash": "stats", "schema_hash_of": "stats", "training_stats": "stats",
 }
 
 __all__ = sorted(_EXPORTS) + ["__version__"]

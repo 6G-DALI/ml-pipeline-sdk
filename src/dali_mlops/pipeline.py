@@ -56,6 +56,11 @@ def unpack(result, resumable=False):
     return parts if resumable else parts[:3]
 
 
+def stats_of(result):
+    """The optional training statistics a ``TrainingOutput`` carries."""
+    return result.stats if isinstance(result, TrainingOutput) else None
+
+
 def signature_of(function, has_dataset, resumable=False):
     """The pipeline signature: the reserved parameters of the run contract, then the author's own."""
     hints = typing.get_type_hints(function)
@@ -114,6 +119,8 @@ def build(function, *, has_dataset, retrieval, resumable=False):
         unpacked = unpack(result, resumable)
         model, metrics, history, checkpoint = unpacked if resumable else (*unpacked, None)
         extra = {"checkpoint": checkpoint, "base_model_uri": reserved["base_model_uri"], "resumable": True} if resumable else {}
+        if (stats := stats_of(result)) is not None:
+            extra["stats"] = stats
         return save_model(
             model, metrics, reserved["dataspace_model_id"], reserved["run_name"], reserved["experiment_name"], history,
             **extra,

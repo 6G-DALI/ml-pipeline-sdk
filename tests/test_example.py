@@ -103,6 +103,12 @@ def test_offline_random_forest(offline_zenml):
     ]
     assert result["base_model_uri"] is None
     assert result["checkpoint"]["datalake_uri"] == f"s3://{BUCKET}/{VERSION}/checkpoint.joblib"
+    stats = result["training_stats"]
+    assert stats["feature_names"] == FEATURE_NAMES and stats["target"] == "next_cpu_percent"
+    assert stats["hyperparameters"] == {"n_estimators": 50, "max_depth": 10}
+    assert stats["validation_split"] == {"test_size": 0.2, "random_state": 42}
+    assert set(stats["feature_mean"]) == set(stats["feature_std"]) == set(FEATURE_NAMES)
+    assert len(stats["feature_schema_hash"]) == 64
     forest = joblib.load(BytesIO(offline_zenml.get_object(Bucket=BUCKET, Key=f"{VERSION}/checkpoint.joblib")["Body"].read()))
     assert forest.n_estimators == 50 and len(forest.estimators_) == 50
 
@@ -154,6 +160,8 @@ def test_random_forest_resumes_from_a_base_checkpoint(offline_zenml):
     assert result["model"]["datalake_uri"] == f"s3://{BUCKET}/{second_id}/model.onnx"
     forest = joblib.load(BytesIO(offline_zenml.get_object(Bucket=BUCKET, Key=f"{second_id}/checkpoint.joblib")["Body"].read()))
     assert len(forest.estimators_) == 15
+    assert result["training_stats"]["hyperparameters"]["n_estimators"] == 15
+    assert result["training_stats"]["feature_schema_hash"] == first["training_stats"]["feature_schema_hash"]
     base_forest = joblib.load(BytesIO(offline_zenml.get_object(Bucket=BUCKET, Key=f"{VERSION}/checkpoint.joblib")["Body"].read()))
     assert all(a is not b for a, b in zip(forest.estimators_[:10], base_forest.estimators_))
     # the base trees are kept, the new ones are fitted on the new data

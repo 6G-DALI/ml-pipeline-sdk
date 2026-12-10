@@ -14,8 +14,12 @@ from zenml import step
 
 from dali_mlops import Checkpoint, ExportedModel, SDKError, TrainingOutput, dali_pipeline, dump_joblib, load_joblib
 from dali_mlops.onnx import export_sklearn_onnx
+from dali_mlops.stats import schema_hash_of, training_stats
 
 FEATURE_NAMES = ["cpu_percent", "memory_used_mib", "pids"]
+TARGET = "next_cpu_percent"
+# Names the preprocessing below. Change it whenever the features change: models are comparable only under one name.
+FEATURE_DEFINITION = "telemetry_next_cpu_v1"
 MEMORY_FACTORS = {
     "B": 1, "kB": 1000, "KB": 1000, "MB": 1000**2, "GB": 1000**3, "TB": 1000**4,
     "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4,
@@ -112,6 +116,20 @@ def evaluate(model: RandomForestRegressor, test_x: np.ndarray, test_y: np.ndarra
 
 
 @step
+def statistics(
+    model: RandomForestRegressor, train_x: np.ndarray, test_size: float, random_state: int,
+) -> dict:
+    """What the platform needs to rank this version as a donor or target of cooperative transfer learning."""
+    features = pd.DataFrame(train_x, columns=FEATURE_NAMES)
+    depth = model.max_depth if model.max_depth is not None else max(tree.get_depth() for tree in model.estimators_)
+    return training_stats(
+        features, schema_hash_of(features, FEATURE_DEFINITION), target=TARGET,
+        hyperparameters={"n_estimators": len(model.estimators_), "max_depth": int(depth)},
+        validation_split={"test_size": test_size, "random_state": random_state},
+    )
+
+
+@step
 def export(model: RandomForestRegressor) -> ExportedModel:
     return export_sklearn_onnx(model, input_name="telemetry", feature_count=len(FEATURE_NAMES))
 
@@ -135,4 +153,7 @@ def random_forest_pipeline(
     model, checkpoint = train(
         train_x, train_y, base, n_estimators, extra_trees, max_depth, min_samples_split, min_samples_leaf, random_state,
     )
-    return TrainingOutput(export(model), evaluate(model, test_x, test_y), checkpoint=checkpoint)
+    return TrainingOutput(
+        export(model), evaluate(model, test_x, test_y), checkpoint=checkpoint,
+        stats=statistics(model, train_x, test_size, random_state),
+    )

@@ -15,6 +15,7 @@ from .config import DEFAULTS, datalake_bucket
 from .materializers import CheckpointMaterializer
 from .metrics import normalize_history, normalize_metrics
 from .runtime import secret_values
+from .stats import validate_stats
 from .storage import s3_client, storage_errors
 from .types import Checkpoint, ExportedModel, SDKError, safe_filename
 
@@ -84,11 +85,13 @@ def stem(filename):
 
 def publish(
     client, model, metrics, dataspace_model_id, run_name, experiment_name="", metric_history=None, bucket=BUCKET,
-    checkpoint=None, base_model_uri=None, resumable=False,
+    checkpoint=None, base_model_uri=None, resumable=False, stats=None,
 ):
     version = model_version(dataspace_model_id)
     final_metrics = normalize_metrics(metrics)
     history = normalize_history(metric_history) if metric_history is not None else None
+    if stats is not None:
+        validate_stats(stats)
     if resumable:
         if not isinstance(checkpoint, Checkpoint):
             raise TypeError("A resumable pipeline must return a Checkpoint.")
@@ -111,10 +114,12 @@ def publish(
     if resumable:
         result["checkpoint"] = uploaded_checkpoint
         result["base_model_uri"] = base_model_uri
+    if stats is not None:
+        result["training_stats"] = stats
     return result
 
 
-def parse_base_uri(uri, bucket):
+def parse_base_uri(uri, bucket, what="base model", file_hint="checkpoint file"):
     """``s3://<bucket>/<uuid>/<file>`` in the Data Lake bucket, nothing else."""
     parsed = urlsplit(uri) if isinstance(uri, str) else None
     parts = parsed.path.lstrip("/").split("/") if parsed else []
@@ -125,30 +130,40 @@ def parse_base_uri(uri, bucket):
             raise ValueError
         safe_filename(parts[1])
     except ValueError:
-        raise SDKError(f"The base model URI must look like s3://{bucket}/<version uuid>/<checkpoint file>.") from None
+        raise SDKError(f"The {what} URI must look like s3://{bucket}/<version uuid>/<{file_hint}>.") from None
     return parts[0], parts[1]
+
+
+def load_object(
+    uri, client=None, bucket=None, media_type="application/octet-stream", *, label="base checkpoint",
+    what="base model", file_hint="checkpoint file", limit=None,
+):
+    """Download a Data Lake object published by the SDK and verify size and the sha256 of its metadata."""
+    bucket = bucket or datalake_bucket()
+    version, filename = parse_base_uri(uri, bucket, what, file_hint)
+    key = f"{version}/{filename}"
+    client = client or datalake_client()
+    with storage_errors(f"Could not read the {label} from the Data Lake. Check that it exists and the GET permission."):
+        result = client.get_object(Bucket=bucket, Key=key)
+        with closing(result["Body"]) as stream:
+            if limit is not None and result.get("ContentLength", 0) > limit:
+                raise SDKError(f"The {label} is larger than the limit of {limit >> 20} MiB.")
+            data = stream.read()
+    digest = {k.lower(): v for k, v in (result.get("Metadata") or {}).items()}.get("sha256")
+    if not data:
+        raise SDKError(f"The {label} in the Data Lake is empty.")
+    if result.get("ContentLength", len(data)) != len(data):
+        raise SDKError(f"The {label} download ended before its expected size.")
+    if not digest:
+        raise SDKError(f"The {label} has no sha256 recorded in the Data Lake, so it cannot be verified.")
+    if sha256(data).hexdigest() != digest:
+        raise SDKError(f"The {label} does not match the sha256 recorded in the Data Lake.")
+    return Checkpoint(filename, result.get("ContentType") or media_type, data)
 
 
 def load_base(uri, client=None, bucket=None, media_type="application/octet-stream"):
     """Download the base version's checkpoint from the Data Lake and verify size and SHA-256."""
-    bucket = bucket or datalake_bucket()
-    version, filename = parse_base_uri(uri, bucket)
-    key = f"{version}/{filename}"
-    client = client or datalake_client()
-    with storage_errors("Could not read the base checkpoint from the Data Lake. Check that it exists and the GET permission."):
-        result = client.get_object(Bucket=bucket, Key=key)
-        with closing(result["Body"]) as stream:
-            data = stream.read()
-    digest = {k.lower(): v for k, v in (result.get("Metadata") or {}).items()}.get("sha256")
-    if not data:
-        raise SDKError("The base checkpoint in the Data Lake is empty.")
-    if result.get("ContentLength", len(data)) != len(data):
-        raise SDKError("The base checkpoint download ended before its expected size.")
-    if not digest:
-        raise SDKError("The base checkpoint has no sha256 recorded in the Data Lake, so it cannot be verified.")
-    if sha256(data).hexdigest() != digest:
-        raise SDKError("The base checkpoint does not match the sha256 recorded in the Data Lake.")
-    return Checkpoint(filename, result.get("ContentType") or media_type, data)
+    return load_object(uri, client, bucket, media_type)
 
 
 def datalake_client():
@@ -171,11 +186,12 @@ def save_model(
     checkpoint: Checkpoint | None = None,
     base_model_uri: str | None = None,
     resumable: bool = False,
+    stats: dict | None = None,
 ) -> dict:
     """Publish to the central Data Lake and report the MO result."""
     result = publish(
         datalake_client(), model, metrics, dataspace_model_id, run_name, experiment_name, metric_history,
-        datalake_bucket(), checkpoint, base_model_uri, resumable,
+        datalake_bucket(), checkpoint, base_model_uri, resumable, stats,
     )
     log_metadata(metadata={"api_result": result, "metrics": result["metrics"]})
     logger.info("api_result=%s", json.dumps(result, allow_nan=False))
