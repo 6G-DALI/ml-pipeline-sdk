@@ -82,7 +82,8 @@ def test_transfer(monkeypatch, mode, missing):
             if mode == "push":
                 destination = payload["dataDestination"]
                 assert destination["method"] == "PUT"
-                key = urlsplit(destination["baseUrl"]).path.lstrip("/")
+                # Path-style URLs carry the bucket in the path; recent boto3 presigns that way by default.
+                key = urlsplit(destination["baseUrl"]).path.lstrip("/").removeprefix("datasets/")
                 if not missing:
                     client.put_object(Bucket="datasets", Key=key, Body=b"x,y\n")
             else:
