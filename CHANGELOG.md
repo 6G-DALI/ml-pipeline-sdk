@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Pin `scikit-learn<1.10` in the `example` extra, the RF examples and the README: scikit-learn 1.10 removed `PassiveAggressiveClassifier`, which skl2onnx 1.20 still imports, so every ONNX export of a forest failed with a fresh install (CI and any pipeline image built after the release of 1.10). Lift the pin when skl2onnx supports 1.10.
+
 ## 0.4.0
 
 - Cooperative transfer learning: `dali_cotl(model_type=, ...)` with `@cotl.extract` and `@cotl.join`. The author

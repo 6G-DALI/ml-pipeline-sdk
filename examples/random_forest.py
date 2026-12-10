@@ -136,7 +136,7 @@ def export(model: RandomForestRegressor) -> ExportedModel:
 
 @dali_pipeline(
     name="random_forest_pipeline", dataset="csv", resumable=True,
-    requirements=["scikit-learn>=1.5,<2", "skl2onnx>=1.19,<2", "onnx>=1.17,<2"],
+    requirements=["scikit-learn>=1.5,<1.10", "skl2onnx>=1.19,<2", "onnx>=1.17,<2"],
 )
 def random_forest_pipeline(
     df: pd.DataFrame,

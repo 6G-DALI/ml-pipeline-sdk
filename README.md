@@ -165,7 +165,7 @@ A *resumable* pipeline can start from the checkpoint of an earlier trained versi
 pipeline and publishes the result as a new version derived from the base.
 
 ```python
-@dali_pipeline(dataset="csv", resumable=True, requirements=["scikit-learn>=1.5,<2", "skl2onnx>=1.19,<2"])
+@dali_pipeline(dataset="csv", resumable=True, requirements=["scikit-learn>=1.5,<1.10", "skl2onnx>=1.19,<2"])
 def forest(df: pd.DataFrame, base: Checkpoint | None = None, extra_trees: int = 50):
     model, checkpoint = train(df, base, extra_trees)          # steps; `base` is None for a run from scratch
     return TrainingOutput(export(model), evaluate(model, df), checkpoint=checkpoint)

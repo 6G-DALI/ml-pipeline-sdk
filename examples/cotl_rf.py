@@ -106,7 +106,7 @@ def load_forest(checkpoint: Checkpoint, role: str) -> RandomForestRegressor:
 
 cotl = dali_cotl(
     name="cotl_rf", model_type="rf_regressor", dataset="csv",
-    requirements=["6g-dali-mlops==0.4.0", "scikit-learn>=1.5,<2", "skl2onnx>=1.19,<2", "onnx>=1.17,<2"],
+    requirements=["6g-dali-mlops==0.4.0", "scikit-learn>=1.5,<1.10", "skl2onnx>=1.19,<2", "onnx>=1.17,<2"],
 )
 
 
