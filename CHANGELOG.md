@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0
+
+- Cooperative transfer learning: `dali_cotl(model_type=, ...)` with `@cotl.extract` and `@cotl.join`. The author
+  writes only the two functions; the decorator adds the reserved parameters of run contract v5 (`stage`,
+  `target_model_uri`, `source_model_uris`, `bundle_ids`, `bundle_uris`, `dataset_id`, `asset_id`,
+  `dataspace_model_id`, `run_name`, `experiment_name`), loads and verifies checkpoints and bundles, and publishes
+  bundles, checkpoint, ONNX and result in that order with the conditional put and read-back of `save_model`.
+- New types `KnowledgeUnit`, `ExtractOutput`, `BundleUnits`, `JoinOutput`, `Replacement`, `NotImproved`, and the
+  ZenML steps `cotl_run` and `save_cotl_result`. The result has `stage`, `outcome` (`registered`, `not_improved`,
+  `extracted`), `baseline_metrics`, `bundles`, `selection` and `provenance`.
+- Spec parser: reads `dali_cotl` files (`kind: "cotl"`, `model_type`, `stages`). New `RESERVED_COTL`,
+  `COTL_RESERVED_NAMES`, `COTL_STAGES`, `cotl_reserved_params()`. `RESERVED` and `RESERVED_NAMES` are unchanged and
+  training pipelines may keep using the v5 names as hyperparameters.
+- Training statistics: `TrainingOutput.stats` (optional, last field) is published as
+  `api_result["training_stats"]`. Helpers `feature_schema_hash`, `schema_hash_of`, `training_stats` in
+  `dali_mlops.stats`. Results without stats keep their shape.
+- `load_object` generalises `load_base` (same checks and messages for the base checkpoint).
+- Examples: `examples/cotl_rf.py` (port of ICOM's logic); `random_forest.py` and `resumable_rf.py` publish
+  statistics (`resumable_rf.py` pins `6g-dali-mlops==0.4.0`).
+- Tests check that a forest with replaced trees exports to ONNX with the same predictions (needs `onnxruntime`,
+  now in the `test` extra).
+- Pipelines written for 0.3.0 are unchanged.
+
 ## 0.3.0
 
 - Resume from a previous version: `@dali_pipeline(resumable=True)`. The function takes

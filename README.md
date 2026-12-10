@@ -5,7 +5,7 @@ the trained model to the Data Lake and reports metrics in the Data Space vocabul
 (SM) chooses the dataset, the trained model version UUID and the run name, and the Meta-Orchestrator (MO)
 runs the pipeline on the selected ZenML stack.
 
-The distribution is `6g-dali-mlops` and imports as `dali_mlops`. Version 0.3 targets ZenML 0.94.6 (the
+The distribution is `6g-dali-mlops` and imports as `dali_mlops`. Version 0.4 targets ZenML 0.94.6 (the
 MO server version), Python 3.12.
 
 ## Install
@@ -17,6 +17,7 @@ python -m pip install -e '.[example,test,release]'   # development
 ```
 
 Extras: `parquet` (pyarrow), `torch` (`export_torch_onnx`), `example` (scikit-learn, skl2onnx, onnx).
+The tests also need `onnxruntime` (in the `test` extra).
 
 ## Write a pipeline in 20 lines
 
@@ -197,6 +198,151 @@ Security: loading a joblib or pickle checkpoint runs code, so only checkpoints t
 loaded, after the SHA-256 check. The checkpoint is a Data Space distribution of the model record and is
 downloadable by anyone with access to the record. Do not keep secrets in it.
 
+## Training statistics
+
+A training pipeline can publish the statistics the platform needs to rank its versions as donors or targets of
+[cooperative transfer learning](#cooperative-transfer-learning). Return them in `TrainingOutput.stats`
+(a dict; a step output works too). The SDK publishes them as `api_result["training_stats"]`. Without
+`stats` the result keeps its old shape.
+
+```python
+from dali_mlops.stats import schema_hash_of, training_stats
+
+features = pd.DataFrame(train_x, columns=FEATURE_NAMES)
+stats = training_stats(
+    features, schema_hash_of(features, "telemetry_next_cpu_v1"), target="next_cpu_percent",
+    hyperparameters={"n_estimators": 50, "max_depth": 10},
+    validation_split={"test_size": 0.2, "random_state": 42},
+)
+return TrainingOutput(export(model), metrics, checkpoint=checkpoint, stats=stats)
+```
+
+- `feature_schema_hash(feature_names, dtypes, definition)` is the SHA-256 of the feature definition: the name of
+  the preprocessing (`definition`), then each feature name and dtype in order. ICOM's `past_cpu_v2` hash is the
+  same computation. Two versions are comparable only when it is equal, so change the definition name whenever
+  the preprocessing changes. `schema_hash_of(frame, definition)` reads names and dtypes from a DataFrame.
+- `training_stats(frame, schema_hash, *, target, hyperparameters, validation_split, feature_names=None)` returns
+  `feature_schema_hash`, `feature_names`, `target`, `hyperparameters`, `feature_mean`, `feature_std` (sample
+  standard deviation, ddof=1, as pandas) and `validation_split`. Put the values the model was really built with
+  in `hyperparameters`, as numbers: the ranking compares numeric hyperparameters. `validation_split` holds what a
+  CoTL pipeline needs to rebuild your validation data (here `test_size`).
+- `examples/random_forest.py` and `examples/resumable_rf.py` publish them.
+
+## Cooperative transfer learning
+
+Cooperative transfer learning (CoTL) improves a **target** model with knowledge from **donor** models of the
+same kind. A *knowledge unit* is a piece of knowledge derived from a base model: for a random forest, one tree.
+A CoTL pipeline has two stages. **Extract** turns a donor checkpoint into a *bundle* of units. **Join** takes the
+target and the units, builds a better model if it can and publishes it as a new version. The author writes only
+the two functions.
+
+```python
+cotl = dali_cotl(name="cotl_rf", model_type="rf_regressor", dataset="csv", requirements=[...])
+
+
+@cotl.extract
+def extract(model: Checkpoint) -> list[KnowledgeUnit] | ExtractOutput: ...
+
+
+@cotl.join
+def join(target: Checkpoint, units: list[BundleUnits], df: pd.DataFrame, N_replace: int = 2) -> JoinOutput | NotImproved: ...
+```
+
+`examples/cotl_rf.py` is the port of ICOM's logic: `extract` returns one unit per tree, `join` scores every
+donor tree on the target's validation data, replaces the `N_replace` worst target trees with the best donor
+trees and keeps the result only if its RMSE is strictly lower.
+
+### The author API
+
+- `dali_cotl(model_type=, name=None, dataset="csv", base_image=None, requirements=None, environment=None,
+  enable_cache=False)` declares the pipeline and returns an object with two decorators. `model_type` is a short
+  name (`rf_regressor`): the platform matches the pipeline to model versions by it.
+- `@cotl.extract` registers `extract(model: Checkpoint)`. Return a list of `KnowledgeUnit(kind, data, meta)` or
+  `ExtractOutput(units, feature_names=(), feature_schema_hash=None)`. `data` is any joblib-picklable object and
+  `meta` a flat JSON dict that goes into the manifest (it cannot use the keys `index` and `kind`). Giving the
+  feature names and hash lets `join` check that a bundle fits its target.
+- `@cotl.join` registers `join(target, units, [dataset,] **your_parameters)` and **returns the ZenML pipeline**.
+  The first two parameters are positional: the target `Checkpoint` and the list of `BundleUnits` (each has
+  `bundle_id`, `source_model_uri`, `manifest`, `units`, `feature_names`, `feature_schema_hash`). The third is the
+  loaded validation dataset, as for `@dali_pipeline`, unless `dataset=None`. The rest are your parameters, with
+  defaults (the platform fills them from the run request). Nobody sees a URI, a bucket or the run contract.
+- `join` returns `JoinOutput(model, checkpoint, metrics, baseline_metrics, replaced, unit_count)` when the
+  candidate is better, or `NotImproved(baseline_metrics, candidate_metrics)`. `replaced` lists
+  `Replacement(index, bundle_id, unit_index, target_rmse=None, donor_rmse=None)` for every unit of the merged
+  model that came from a bundle and `unit_count` is the size of the merged model: the SDK builds `selection`
+  and `provenance` of the result from them and checks them against the bundles of the run. `model` is an
+  `ExportedModel`, `checkpoint` a `Checkpoint` whose file stem differs from the model's.
+- The pipeline function is the one `@cotl.join` decorates. Give it the name you want in the pipeline spec
+  (`examples/cotl_rf.py` calls it `join`).
+
+Rebuilding the validation data is your job: join receives the whole dataset, so repeat the preprocessing and the
+split of the training pipeline (a pipeline is one file), and take the split parameters (`test_size`) as `join`
+parameters. Keep the two in step.
+
+### What the decorator does
+
+- Adds the reserved parameters of run contract v5. They are all optional but `run_name`, because a stage needs
+  only some of them:
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `stage` | `str` | `extract`, `join` or `full` (default) |
+| `target_model_uri` | `str \| None` | checkpoint URI of the target (join, full) |
+| `source_model_uris` | `list[str]` | donor checkpoint URIs to extract (extract, full) |
+| `bundle_ids` | `list[str]` | UUIDs of the bundles to write, one per source model, same order (extract, full) |
+| `bundle_uris` | `list[str]` | manifest URIs of stored bundles to reuse (join, full) |
+| `dataset_id`, `asset_id` | `str \| None` | the validation dataset (join, full), as in v4 |
+| `dataspace_model_id` | `str \| None` | UUID of the new version (join, full) |
+| `run_name`, `experiment_name` | `str` | as in v4 |
+
+  These names are reserved for CoTL pipelines only. A training pipeline may still use them as hyperparameters.
+- Checks the request against the stage before it reads or writes anything.
+- Loads the checkpoints and bundles from the Data Lake and verifies size and the `sha256` of the object
+  metadata (a bundle is `<bundle uuid>/units.joblib` and `<bundle uuid>/manifest.json`; at most 200 MiB, a warning
+  above 100 MiB). A donor bundle must have the pipeline's `model_type`.
+- Calls `extract` once per source model and `join` once, then publishes with the conditional put and read-back
+  of `save_model`, in this order: bundles (units, then manifest), checkpoint, ONNX model, result. Validation of
+  the result happens before the first upload, so a failed step never leaves a later one behind.
+- The DAG has two steps whatever the stage (`cotl_run`, `save_cotl_result`): the stage and the lists are step
+  inputs, not Python control flow. Only bytes and small values cross the step boundary.
+
+### Result
+
+`save_cotl_result` returns the `api_result`. Metric names follow the Data Space mapping of training results
+(`rmse` becomes `model-rmse`).
+
+```json
+{
+  "run_name": "...", "experiment_name": null, "status": "SUCCESS", "stage": "full", "outcome": "registered",
+  "baseline_metrics": {"model-rmse": 6.1}, "metrics": {"model-rmse": 5.9},
+  "model": {"dataspace_model_id": "...", "filename": "model.onnx", "datalake_uri": "s3://.../<uuid>/model.onnx", "datalake_size_bytes": 1, "media_type": "application/onnx", "sha256": "..."},
+  "checkpoint": {"...": "same keys as model"},
+  "bundles": [{"bundle_id": "...", "source_model_uri": "s3://...", "unit_count": 50,
+               "units": {"filename": "units.joblib", "datalake_uri": "...", "datalake_size_bytes": 1, "media_type": "application/octet-stream", "sha256": "..."},
+               "manifest": {"filename": "manifest.json", "...": "..."}}],
+  "selection": {"replaced": [{"index": 7, "from_bundle_id": "...", "unit_index": 12, "target_rmse": 8.0, "donor_rmse": 5.1}], "retained": 48},
+  "provenance": [{"index": 0, "origin": "target"}, {"index": 7, "origin": "bundle", "bundle_id": "...", "unit_index": 12}]
+}
+```
+
+- `outcome` is `registered`, `not_improved` or `extracted` (stage `extract`).
+- `model`, `checkpoint`, `selection` and `provenance` exist only for `registered`. `not_improved` carries both
+  metric sets (`baseline_metrics` and `metrics`, the candidate's) and no model. `extract` has no metrics.
+  `bundles` is absent when a join only reused stored bundles.
+- `manifest.json`: `format_version` (1), `model_type`, `bundle_id`, `source_model_uri`, `feature_schema_hash`,
+  `feature_names` and `units` (`index`, `kind` and the unit's `meta`).
+
+### Spec
+
+`parse_pipeline_source` reads `X = dali_cotl(...)` with `@X.extract` and `@X.join` statically. The pipeline dict
+gains `kind: "cotl"`, `model_type` and `stages` (`["join", "extract"]`, only `["join"]` without an extract
+function). Its `params` are the v5 reserved parameters, then your `join` parameters after the target, the units
+and the dataset. Pipelines of any other kind have none of the three keys. `RESERVED_COTL`, `COTL_RESERVED_NAMES`
+and `cotl_reserved_params()` expose the v5 set; `RESERVED` and `RESERVED_NAMES` stay the v4 set.
+
+Security: bundles and checkpoints are loaded with joblib, which runs code. Only objects the platform hands
+over are loaded, after the SHA-256 check.
+
 ## Configuration
 
 Resolution order for each setting: step or worker environment, then the ZenML secret, then the SDK default.
@@ -261,12 +407,13 @@ parse_pipeline_source(text)
 It reads `@dali_pipeline(...)` and plain `@pipeline(settings={"docker": DockerSettings(...)}, environment=...)`,
 literal values, simple module constants and `DockerSettings` held in a constant. `errors` holds syntax errors
 and "no pipeline found". `warnings` holds unreadable values. `RESERVED_NAMES` and `reserved_params()` expose the
-run contract.
+run contract (v4; see [Cooperative transfer learning](#cooperative-transfer-learning) for v5).
 
 ## Examples
 
 `examples/random_forest.py` forecasts the next CPU percentage per container from telemetry (resumable with
-`extra_trees` and `warm_start`), and `examples/epoch_mlp.py` is a torch network with per-epoch metrics and a
+`extra_trees` and `warm_start`, publishes training statistics), `examples/cotl_rf.py` is its cooperative transfer
+learning pipeline, and `examples/epoch_mlp.py` is a torch network with per-epoch metrics and a
 `state_dict` checkpoint (needs the `torch` extra). Both need only their ML logic. Run them locally against a
 mocked Data Space and in-memory S3:
 
@@ -276,6 +423,11 @@ python -m pytest -q tests/test_example.py
 
 On a real stack, log in, activate the stack and run `python -m examples.run --dataset-id ... --dataspace-model-id
 <fresh uuid> --run-name ... [--base-model-uri s3://.../checkpoint.joblib]`.
+
+## Migration from 0.3
+
+Nothing to do. `TrainingOutput.stats`, `dali_cotl` and run contract v5 are opt-in. Pipelines written for 0.3.0
+keep their signature, spec and result shape.
 
 ## Migration from 0.2
 
