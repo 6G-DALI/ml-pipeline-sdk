@@ -125,7 +125,7 @@ def test_the_example_spec_matches_the_pipeline():
     assert spec["kind"] == "cotl" and spec["model_type"] == "rf_regressor" and spec["name"] == "cotl_rf"
     assert spec["function"] == "join" and spec["stages"] == ["join", "extract"] and spec["sdk"] is True
     assert spec["dataset_format"] == "csv" and spec["resumable"] is False
-    assert spec["requirements"][0] == "6g-dali-mlops==0.4.0"
+    assert spec["requirements"][0] == "6g-dali-mlops==0.4.1"
     assert [p["name"] for p in spec["params"]] == [p.name for p in parameters(imported)]
     assert [p["required"] for p in spec["params"]] == [p.default is inspect.Parameter.empty for p in parameters(imported)]
     assert [p["name"] for p in spec["params"] if not p["reserved"]] == ["N_replace", "test_size"]
