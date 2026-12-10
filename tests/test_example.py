@@ -212,7 +212,7 @@ def test_compile_without_external_configuration(monkeypatch, tmp_path):
         random_forest_pipeline.prepare(dataset_id="telemetry", dataspace_model_id=VERSION, run_name="compile-test")
         snapshot, _, _ = random_forest_pipeline._compile()
         assert set(snapshot.step_configurations) == {
-            "retrieve_csv", "load_base_checkpoint", "preprocess", "train", "evaluate", "export", "save_model",
+            "retrieve_csv", "load_base_checkpoint", "preprocess", "train", "evaluate", "statistics", "export", "save_model",
         }
         parameters = snapshot.pipeline_configuration.parameters
         assert parameters["dataset_id"] == "telemetry" and parameters["n_estimators"] == 50
