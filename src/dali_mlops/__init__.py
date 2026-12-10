@@ -5,7 +5,7 @@ Names are loaded on first use so that ``import dali_mlops.spec`` does not import
 
 from importlib import import_module
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 _EXPORTS = {
     "Checkpoint": "types", "DatasetFile": "types", "ExportedModel": "types", "SDKError": "types", "TrainingOutput": "types",
@@ -15,6 +15,8 @@ _EXPORTS = {
     "dump_joblib": "checkpoint", "load_joblib": "checkpoint", "dump_torch_state": "checkpoint",
     "load_torch_state": "checkpoint", "dali_pipeline": "pipeline",
     "feature_schema_hash": "stats", "schema_hash_of": "stats", "training_stats": "stats",
+    "dali_cotl": "cotl", "save_cotl_result": "cotl", "KnowledgeUnit": "types", "ExtractOutput": "types",
+    "BundleUnits": "types", "JoinOutput": "types", "NotImproved": "types", "Replacement": "types",
 }
 
 __all__ = sorted(_EXPORTS) + ["__version__"]

@@ -2,10 +2,11 @@
 
 from dataclasses import asdict
 import json
+import pickle
 
 from zenml.materializers.base_materializer import BaseMaterializer
 
-from .types import Checkpoint, DatasetFile, ExportedModel
+from .types import Checkpoint, CotlOutcome, DatasetFile, ExportedModel
 
 
 class DatasetFileMaterializer(BaseMaterializer):
@@ -59,3 +60,17 @@ class CheckpointMaterializer(BaseMaterializer):
             return None
         with self.artifact_store.open(f"{self.uri}/payload.bin", "rb") as stream:
             return Checkpoint(data=stream.read(), **metadata)
+
+
+class CotlOutcomeMaterializer(BaseMaterializer):
+    """The outcome of a CoTL run: dataclasses of bytes written by the SDK itself, never untrusted input."""
+
+    ASSOCIATED_TYPES = (CotlOutcome,)
+
+    def save(self, data: CotlOutcome) -> None:
+        with self.artifact_store.open(f"{self.uri}/outcome.pkl", "wb") as stream:
+            pickle.dump(data, stream)
+
+    def load(self, data_type: type[CotlOutcome]) -> CotlOutcome:
+        with self.artifact_store.open(f"{self.uri}/outcome.pkl", "rb") as stream:
+            return pickle.load(stream)
